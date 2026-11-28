@@ -12,3 +12,9 @@ coverage.*
 
 .vercel
 .env*
+
+# Internal strategy and growth notes live outside this repo, in
+# ../lossledger-internal/. Anchored so a recreated file cannot be added by
+# accident: a reverted .gitignore already leaked .env.local once.
+/docs/launch-plan.md
+/docs/internal/

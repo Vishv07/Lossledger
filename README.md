@@ -7,8 +7,7 @@
 <p align="center">
   <a href="https://getlossledger.vercel.app"><b>Live demo</b></a> ·
   <a href="https://getlossledger.vercel.app/methodology">Methodology</a> ·
-  <a href="https://getlossledger.vercel.app/disclosure">Disclosure policy</a> ·
-  <a href="docs/launch-plan.md">Launch plan</a>
+  <a href="https://getlossledger.vercel.app/disclosure">Disclosure policy</a>
 </p>
 
 LossLedger is a black-box, end-to-end delivery auditor for log pipelines. A tiny emitter writes sequence-numbered, signed canary lines through your real pipeline, in realistic shapes. A verifier then asks each store which sequence numbers it actually holds, and reports exact gap ranges, duplicates, ordering anomalies and delivery latency.
