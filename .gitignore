@@ -18,3 +18,6 @@ coverage.*
 # accident: a reverted .gitignore already leaked .env.local once.
 /docs/launch-plan.md
 /docs/internal/
+/docs/prd.md
+/docs/progress/
+/docs/findings/

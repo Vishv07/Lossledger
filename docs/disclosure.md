@@ -32,11 +32,10 @@ published.
 
 ## Who publishes
 
-**The owner files and publishes. No exceptions.** The implementing agent drafts
-findings into `docs/findings/` and stops there.
-
-The repository stays private until the owner confirms employer open-source
-clearance.
+**The owner files and publishes. No exceptions.** Drafts are written outside
+this repository and stay there until the owner files them. A draft in a public
+repository is a publication whatever its header says, and it would reach the
+maintainers of the named project last instead of first.
 
 ## Tone
 
