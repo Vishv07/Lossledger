@@ -128,3 +128,26 @@ max_events = 10000
 # Vector the source of loss the harness then attributes to the pipeline, which
 # is exactly the confusion the testbed exists to avoid.
 when_full = "block"
+
+# ---------------------------------------------------------------------------
+# Vector's own metrics, exposed so a run can record what the collector thought
+# happened.
+#
+# These are evidence for a report, never input to a verdict (PRD section 0.7).
+# The whole thesis is that a component can only count the drops it notices, so
+# consuming its counters to decide loss would inherit the blind spot this
+# project exists to cover.
+#
+# What they settle: whether a loss the ledger found is one Vector also saw. A
+# drop Vector counts is an ordinary bug someone can already alert on. A drop it
+# does not count is the class this tool exists for, and a finding has to say
+# which it was.
+# ---------------------------------------------------------------------------
+[sources.internal]
+type = "internal_metrics"
+scrape_interval_secs = 2
+
+[sinks.metrics]
+type = "prometheus_exporter"
+inputs = ["internal"]
+address = "0.0.0.0:9598"
