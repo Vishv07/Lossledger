@@ -195,10 +195,57 @@ func (e *Emitter) EmitOne() (uint64, error) {
 
 // EmitN writes n events as fast as the writer accepts them, ignoring pacing.
 // Tests and the self-validation gate use it; production uses Run.
+// EmitN writes n events as fast as the machine allows, ignoring Rate.
+//
+// That is deliberate, and it is for callers where wall-clock time is not part
+// of what is being tested: the unit tests, and the selfcheck gate, which emits
+// 100,000 sequences at a nominal 100 lines/s and would take sixteen minutes if
+// it were paced.
+//
+// It is the wrong choice for any scenario that measures a collector. Rotation,
+// retention and discovery are all time-dependent, so an unpaced writer changes
+// the thing under test. Use EmitNPaced there.
 func (e *Emitter) EmitN(n int) error {
 	for i := 0; i < n; i++ {
 		if _, err := e.EmitOne(); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// EmitNPaced writes n events at the configured Rate.
+//
+// This exists because its absence invalidated a day of measurements. The CLI
+// called EmitN whenever -count was given, so -rate was silently ignored while
+// the command printed "at 200.0 lines/s". Every scenario that claimed a
+// rotation interval derived from lines-per-second was measuring a writer going
+// as fast as the disk allowed, and rotation intervals reported as 60 seconds
+// were milliseconds apart.
+//
+// The first emission is immediate, so n=1 does not wait for a tick.
+func (e *Emitter) EmitNPaced(ctx context.Context, n int) error {
+	if n <= 0 {
+		return nil
+	}
+	if _, err := e.EmitOne(); err != nil {
+		return err
+	}
+	if n == 1 {
+		return nil
+	}
+
+	ticker := time.NewTicker(e.interval())
+	defer ticker.Stop()
+
+	for i := 1; i < n; i++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if _, err := e.EmitOne(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

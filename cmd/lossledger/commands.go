@@ -229,7 +229,9 @@ func runEmit(ctx context.Context, args []string) error {
 	fmt.Printf("emitting as src=%s epoch=%s at %.1f lines/s into %s\n", em.Src(), em.Epoch(), *rate, root)
 
 	if *count > 0 {
-		if err := em.EmitN(*count); err != nil {
+		// Paced, not EmitN. EmitN ignores -rate, and this path used it, so the
+		// line printed above was a claim the run did not honour.
+		if err := em.EmitNPaced(ctx, *count); err != nil {
 			return err
 		}
 	} else if err := em.Run(ctx); err != nil {
@@ -446,6 +448,10 @@ func runRun(ctx context.Context, args []string) (int, error) {
 	}
 
 	emittedAt := time.Now()
+	// Unpaced on purpose, unlike `emit`. This is the quickstart: it writes into
+	// a directory and reads it straight back, nothing here is time-dependent,
+	// and no rate is advertised to the caller. Pacing it would only make the
+	// first thing a new user runs slower.
 	if err := em.EmitN(*count); err != nil {
 		return verify.ExitHarnessError, err
 	}
