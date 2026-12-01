@@ -36,7 +36,7 @@ The same blind spot shows up outside logs. Prometheus answers a remote-write ser
 
 ## Status
 
-**M1 complete. Pre-release, not yet usable against a real store.**
+**M1 complete. Pre-release. Usable against ClickHouse, and against nothing else yet.**
 
 What works today:
 
@@ -47,9 +47,13 @@ What works today:
 - The `filesink` reference adapter and the self-validation gate
 - Prometheus metrics and text or JSON gap reports
 
-A ClickHouse adapter now ships, along with the shared conformance suite every adapter is held to. It passes that suite against a test double but **has not been run against a real ClickHouse server**, so do not publish a finding produced with it yet. See [docs/adapters.md](docs/adapters.md).
+A ClickHouse adapter ships, along with the shared conformance suite every adapter is held to. It passes that suite **against a real ClickHouse server**, reached through a real Vector pipeline, in both directions: a clean run reports CLEAN, and rows deleted from the store come back as the exact missing ranges. See [docs/adapters.md](docs/adapters.md). Still single-node only; cluster and replica behaviour is untested.
 
-Not built yet: the Elasticsearch and Loki adapters, the collector testbed, the remaining fault injectors, and the cross-collector loss matrix.
+A compose testbed ships too, under [`testbed/`](testbed/): Vector into ClickHouse on pinned versions, with a rotation-storm scenario.
+
+Not built yet: the Elasticsearch and Loki adapters, the remaining fault injectors, and the cross-collector loss matrix.
+
+No finding is published, and the first candidate is not close. A large loss against Vector reproduces, but its first explanation was measured and disproved, so the mechanism is unknown, and under [docs/disclosure.md](docs/disclosure.md) a result without a mechanism is not reportable. Drafts stay unpublished until the maintainers of the named project have been contacted privately, so there is nothing to link here yet. `testbed/rotation-storm.sh` is the scenario if you want to run it yourself.
 
 ## Quick start
 
