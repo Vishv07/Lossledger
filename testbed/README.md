@@ -15,6 +15,18 @@ docker compose -f testbed/vector-clickhouse.compose.yaml up -d
 ClickHouse listens on `localhost:18123` with user and password `lossledger`.
 Change the port with `CLICKHOUSE_HTTP_PORT` if that clashes.
 
+Vector exports its own metrics on `localhost:19598/metrics`
+(`VECTOR_METRICS_PORT` to change it). These are the collector's own books, and
+reading them beside a verdict is what turns "lines are missing" into "the
+collector did not notice", which is a different and much stronger claim:
+
+```sh
+curl -s localhost:19598/metrics | grep -E '^vector_component_(received|sent|discarded)_events_total|^vector_files_added_total'
+```
+
+The value is the token after the closing brace. Vector appends a millisecond
+timestamp, so the last field on each line is that timestamp, not the count.
+
 Emit through it, then verify:
 
 ```sh
@@ -37,9 +49,17 @@ and a result that cannot be reproduced is not a finding.
 
 **Vector runs close to its defaults.** The point of a matrix cell is to measure
 what a collector does as people actually run it. `glob_minimum_cooldown_ms` is
-left at 60000 deliberately: that default is the subject of the first intended
-finding, because a file living for less time than the cooldown can be gone
-before Vector ever looks at it.
+left at its default of 60000.
+
+It was once left there because that default looked like the subject of the
+first finding: a file living for less time than the cooldown can be gone before
+Vector ever looks at it. **That theory was measured and is false.** Dropping
+the cooldown to 1000, a sixty-fold reduction, changes the result not at all,
+and Vector reports zero of the file deletions it is supposedly missing. The
+default stays because it is the default, not because it explains anything.
+
+The loss itself reproduces and is large. Its cause is still unknown, so no
+conclusion should be drawn from it yet.
 
 Anything tuned away from a default is named in the scenario and reported beside
 the result, never applied quietly.
