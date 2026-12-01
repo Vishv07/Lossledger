@@ -378,3 +378,57 @@ func TestStdoutWriter(t *testing.T) {
 		t.Errorf("stdout writer wrote %q", got)
 	}
 }
+
+// TestEmitNPacedHonoursRate is a regression test for a bug that invalidated a
+// day of collector measurements: the CLI called EmitN whenever -count was
+// given, so -rate was ignored while the command printed the rate it was
+// supposedly using. Scenarios that derived a rotation interval from
+// lines-per-second were measuring an unpaced writer.
+//
+// The assertion is deliberately loose. Tickers are not precise and CI machines
+// are not quiet, so this checks that pacing happens at all, which is what was
+// missing, rather than that it is accurate.
+func TestEmitNPacedHonoursRate(t *testing.T) {
+	cap := &capture{}
+	// 50 lines/s means 10 events span about 180ms of ticks.
+	e, err := New(Config{Src: "node-a", Key: testKey, Rate: 50, Deterministic: true, Seed: 1}, cap, testSet(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	if err := e.EmitNPaced(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+
+	if elapsed < 100*time.Millisecond {
+		t.Errorf("EmitNPaced returned in %v, which means it did not pace: 10 events at 50/s cannot complete that fast", elapsed)
+	}
+	if e.Emitted() != 10 {
+		t.Errorf("emitted %d events, want 10", e.Emitted())
+	}
+}
+
+// TestEmitNPacedStopsOnContextCancel makes sure a paced emitter is
+// interruptible. Without this a scenario that cancels mid-run would block
+// until every event had been written at the configured rate.
+func TestEmitNPacedStopsOnContextCancel(t *testing.T) {
+	cap := &capture{}
+	e, err := New(Config{Src: "node-a", Key: testKey, Rate: 1, Deterministic: true, Seed: 1}, cap, testSet(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if err := e.EmitNPaced(ctx, 1000); err == nil {
+		t.Fatal("expected a context error when cancelled mid-run")
+	}
+	// The first event is immediate by design, so one is expected. The point is
+	// that it did not sit there writing a thousand at one per second.
+	if e.Emitted() > 5 {
+		t.Errorf("emitted %d events after a 50ms deadline at 1/s, want a handful", e.Emitted())
+	}
+}
