@@ -58,8 +58,16 @@ the cooldown to 1000, a sixty-fold reduction, changes the result not at all,
 and Vector reports zero of the file deletions it is supposedly missing. The
 default stays because it is the default, not because it explains anything.
 
-The loss itself reproduces and is large. Its cause is still unknown, so no
-conclusion should be drawn from it yet.
+The mechanism turned out to be name reuse during rotation, not discovery
+timing. The emitter renames a fixed chain of names, the collector binds to
+those paths once, and later generations passing through the same names are
+never discovered. What arrives is the tail: whatever was still on disk when the
+run ended.
+
+That reproduces on Vector 0.41.1 and on 0.62.0 identically. It is still **not**
+evidence of a collector defect, because `rotation-storm.sh` rotates every 2.5
+seconds and no production rotation does that. Whether a realistic interval
+loses anything is untested. Do not quote the number as a loss rate.
 
 Anything tuned away from a default is named in the scenario and reported beside
 the result, never applied quietly.

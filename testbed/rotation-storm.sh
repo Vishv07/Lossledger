@@ -1,34 +1,41 @@
 #!/usr/bin/env bash
-# Rotation storm against Vector's file discovery interval.
+# Rotation storm: a deliberately extreme rotation rate, for calibration.
 #
-# What this measures
-# ------------------
-# A directory rotating on a bounded retention, against a collector tailing it.
-# The emitter rotates its own file and keeps a bounded number of generations,
-# which is what any log rotation does. This is the short-lived pod problem: a
-# pod writes, exits, and its log file is gone before the agent looks.
+# READ THIS BEFORE QUOTING ANY NUMBER THIS PRINTS
+# -----------------------------------------------
+# The defaults below rotate the log file every 2.5 seconds. **No production
+# log rotation does that.** logrotate runs hourly or daily. This scenario is a
+# calibration extreme, not a realistic workload, and the large loss it produces
+# must not be quoted as "collector X loses N percent of logs".
 #
-# The loss is large and reproducible: about 94 percent at the defaults below,
-# with Vector's own counters balancing perfectly and reporting zero of the file
-# deletions involved.
+# What it measures
+# ----------------
+# A directory rotating on a bounded retention, against a collector tailing it,
+# where rotation outruns the collector's read cycle.
 #
-# What this does NOT measure, despite being written to
-# ----------------------------------------------------
-# The original hypothesis was glob_minimum_cooldown_ms, Vector's file discovery
-# interval, default 60000: a file created and removed inside that window is
-# never discovered, so its lines are never read and nothing counts them.
+# The mechanism is name reuse. The emitter rotates by renaming the chain
+# (canary.log to .1 to .2 to .3, then delete), so the directory always holds
+# the same handful of names. The collector discovers those files once, binds to
+# those paths, and never discovers a later generation passing through the same
+# names. What arrives is the tail: the contents of the files still on disk when
+# the run ended, confirmed by querying the arrival range directly.
 #
-# That hypothesis is false, and this script is what disproved it. The two arms
-# below return the same number to the digit at 60000 and at 1000. Keep both
-# arms: they are the control that stops the comfortable explanation from being
-# believed again.
+# Because the collector never knew the intermediate files existed, it reports
+# zero deletions and zero errors. Its books balance exactly while most of the
+# stream was never read. That asymmetry is the point of this project: a
+# component can only count the drops it notices.
 #
-# What it actually looks like is a stall. Vector reads a bounded prefix and
-# then stops reading while the writer keeps appending, and reports zero of the
-# file deletions involved. The cause is not known.
+# What this scenario does NOT show
+# --------------------------------
+# It is not about glob_minimum_cooldown_ms, the file discovery interval. That
+# was the original hypothesis and this script is what disproved it: the two
+# arms below return the same number to the digit at 60000 and at 1000, and
+# files_added_total stays flat in both. Keep both arms. They are the control
+# that stops the comfortable explanation from being believed again.
 #
-# So treat any number this prints as unexplained. It is reproducible, and that
-# is not the same as being understood.
+# It is also not evidence of a collector defect. Whether a realistic rotation
+# interval loses anything is untested, and until it is, the honest reading is
+# that this measures an extreme of our own making.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
