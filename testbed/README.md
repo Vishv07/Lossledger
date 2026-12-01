@@ -58,16 +58,22 @@ the cooldown to 1000, a sixty-fold reduction, changes the result not at all,
 and Vector reports zero of the file deletions it is supposedly missing. The
 default stays because it is the default, not because it explains anything.
 
-The mechanism turned out to be name reuse during rotation, not discovery
-timing. The emitter renames a fixed chain of names, the collector binds to
-those paths once, and later generations passing through the same names are
-never discovered. What arrives is the tail: whatever was still on disk when the
-run ended.
+**Every loss figure measured before 1 Dec 2026 is void, including the ones that
+were in this file.** `lossledger emit` ignored `-rate` whenever `-count` was
+given: it wrote as fast as the disk allowed while printing the rate it was
+supposedly using. So every rotation interval computed from lines-per-second was
+fiction, and arms labelled 30 or 60 seconds per rotation were milliseconds
+apart.
 
-That reproduces on Vector 0.41.1 and on 0.62.0 identically. It is still **not**
-evidence of a collector defect, because `rotation-storm.sh` rotates every 2.5
-seconds and no production rotation does that. Whether a realistic interval
-loses anything is untested. Do not quote the number as a loss rate.
+That is also why no setting ever changed the outcome. The cooldown at 60000 or
+1000, `oldest_first` either way, two Vector versions 21 releases apart: all
+returned exactly `keep` x lines-per-file. Nothing about file discovery can
+matter when files live for milliseconds.
+
+The emitter is fixed. The question it was meant to answer is still open: does a
+collector lose data when a log file is rotated and deleted at a realistic
+interval? There is currently no evidence either way, so do not quote a loss
+rate from this testbed.
 
 Anything tuned away from a default is named in the scenario and reported beside
 the result, never applied quietly.

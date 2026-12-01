@@ -10,32 +10,36 @@
 #
 # What it measures
 # ----------------
-# A directory rotating on a bounded retention, against a collector tailing it,
-# where rotation outruns the collector's read cycle.
+# A directory rotating on a bounded retention, against a collector tailing it.
+# What arrives is the tail: the contents of the files still on disk when the
+# run ends, confirmed by querying the arrival range directly. The collector
+# reports zero deletions and zero errors throughout, because it never knew the
+# intermediate files existed. Its books balance exactly while most of the
+# stream was never read.
 #
-# The mechanism is name reuse. The emitter rotates by renaming the chain
-# (canary.log to .1 to .2 to .3, then delete), so the directory always holds
-# the same handful of names. The collector discovers those files once, binds to
-# those paths, and never discovers a later generation passing through the same
-# names. What arrives is the tail: the contents of the files still on disk when
-# the run ended, confirmed by querying the arrival range directly.
+# That asymmetry is the point of this project: a component can only count the
+# drops it notices. It is NOT, on this evidence, a collector defect.
 #
-# Because the collector never knew the intermediate files existed, it reports
-# zero deletions and zero errors. Its books balance exactly while most of the
-# stream was never read. That asymmetry is the point of this project: a
-# component can only count the drops it notices.
+# Every earlier number from this script is void
+# ---------------------------------------------
+# Measurements taken before 1 Dec 2026 were invalid. `lossledger emit` ignored
+# -rate whenever -count was given, writing as fast as the disk allowed while
+# printing the rate it was supposedly using. Every rotation interval derived
+# from ROTATE_LINES/RATE was therefore fiction: arms described as 2s, 30s, 60s
+# and 300s per rotation were all rotating milliseconds apart.
 #
-# What this scenario does NOT show
-# --------------------------------
-# It is not about glob_minimum_cooldown_ms, the file discovery interval. That
-# was the original hypothesis and this script is what disproved it: the two
-# arms below return the same number to the digit at 60000 and at 1000, and
-# files_added_total stays flat in both. Keep both arms. They are the control
-# that stops the comfortable explanation from being believed again.
+# That also explains why nothing moved the result. glob_minimum_cooldown_ms at
+# 60000 or 1000, oldest_first on or off, two Vector versions 21 releases apart:
+# all returned exactly keep x ROTATE_LINES. When files are created and deleted
+# within milliseconds, no discovery setting can matter.
 #
-# It is also not evidence of a collector defect. Whether a realistic rotation
-# interval loses anything is untested, and until it is, the honest reading is
-# that this measures an extreme of our own making.
+# The emitter is fixed (EmitNPaced). The open question is untouched: does a
+# collector lose data when a log file is rotated and deleted at a *realistic*
+# interval? Nothing here answers that yet.
+#
+# So: do not quote a loss figure from this script. Re-measure with the paced
+# emitter, keep the two cooldown arms as a control, and add a -keep -1 arm,
+# which must come back with zero loss or the harness is at fault.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
