@@ -21,3 +21,4 @@ coverage.*
 /docs/prd.md
 /docs/progress/
 /docs/findings/
+/testbed/.storm-results

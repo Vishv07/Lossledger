@@ -8,4 +8,4 @@
 # Update deliberately, in its own commit, and re-run the affected cells.
 
 CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:24.8-alpine
-VECTOR_IMAGE=timberio/vector:0.41.1-alpine
+VECTOR_IMAGE=timberio/vector:0.62.0-alpine
