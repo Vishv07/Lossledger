@@ -13,7 +13,8 @@ name: ll-gauntlet-vector-clickhouse
 
 services:
   clickhouse:
-    image: ${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:24.8-alpine}
+    # Required for the same reason as the collector image below.
+    image: ${CLICKHOUSE_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: lossledger
@@ -37,7 +38,11 @@ services:
       start_period: 10s
 
   vector:
-    image: ${VECTOR_IMAGE:-timberio/vector:0.41.1-alpine}
+    # Required, not defaulted. A fallback version here is how a run silently
+    # measures something other than what versions.lock says, and a finding
+    # naming the wrong version is worse than no finding. Source the lock file:
+    #   set -a && . testbed/versions.lock && set +a
+    image: ${VECTOR_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
     depends_on:
       clickhouse:
         condition: service_healthy
