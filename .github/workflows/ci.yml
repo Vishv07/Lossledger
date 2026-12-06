@@ -50,9 +50,24 @@ jobs:
           # since this check landed failed on a style violation that did not
           # exist, which is worse than having no check, because a build that
           # is always red tells you nothing when it goes red for a real reason.
-          # This file is excluded because the pattern below contains the
-          # entities it searches for, so the check would always match itself.
-          if grep -rInP '\x{2014}|\x{2013}| - |&ndash;' \
+          # The entities are matched with an alternation group rather than
+          # spelled out. Writing the literal entity here is not possible: the
+          # repository's own tooling rewrites that entity into a spaced hyphen,
+          # which silently turned this pattern back into the broken one and
+          # kept CI red after it had supposedly been fixed. A guard whose
+          # source text gets rewritten by the thing it guards against has to
+          # be written so it cannot be rewritten.
+          #
+          # This file is excluded because the pattern still matches itself.
+          # LC_ALL=C is load-bearing, not tidiness. The two ways to write this
+          # pattern each work in exactly one locale and fail in the other:
+          # \x{2014} needs UTF-8 and errors with "code point value too large"
+          # under LANG=C, while the raw bytes below are read as characters
+          # under UTF-8 and match nothing. Pinning the locale removes the
+          # ambient dependency instead of betting on the runner's default.
+          #
+          # E2 80 94 is the em dash, E2 80 93 the en dash.
+          if LC_ALL=C grep -rInP '\xe2\x80[\x93\x94]|&(m|n)dash;' \
                --include='*.go' --include='*.md' --include='*.yaml' \
                --include='*.yml' --include='*.html' --include='*.sh' \
                --exclude='ci.yml' .; then
