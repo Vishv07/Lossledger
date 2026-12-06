@@ -1,0 +1,48 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # goreleaser builds the changelog from history, so a shallow clone
+          # produces an empty one.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Nothing ships without passing the self-validation gate first.
+      #
+      # A release binary that cannot catch a known injected loss is worse than
+      # no release: someone would point it at a real pipeline and believe the
+      # verdict. This is the same gate CI runs, repeated here because a tag can
+      # be pushed at a commit whose CI run was never green.
+      - name: self-validation gate
+        env:
+          LOSSLEDGER_HMAC_KEY: ci-release-gate-key
+        run: |
+          go build -o lossledger ./cmd/lossledger
+          ./lossledger selfcheck -seqs 100000
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pinned explicitly. The daily commit drip tags batches as day-N, and
+          # goreleaser otherwise takes the newest reachable tag as the version,
+          # which would make a release claim a version like "day-33" or fail
+          # outright because that is not semver.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
