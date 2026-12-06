@@ -22,3 +22,6 @@ coverage.*
 /docs/progress/
 /docs/findings/
 /testbed/.storm-results
+
+# goreleaser output
+/dist/

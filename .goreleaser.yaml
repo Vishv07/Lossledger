@@ -1,0 +1,84 @@
+version: 2
+project_name: lossledger
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: lossledger
+    main: ./cmd/lossledger
+    binary: lossledger
+    env:
+      - CGO_ENABLED=0
+    # Linux only, deliberately. The README says Linux is the target: the Go
+    # code is portable but fault injection and journald are not, so shipping a
+    # macOS binary would imply support for scenarios that cannot run there.
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    # main.version is the var the version subcommand prints. Without this a
+    # release binary reports "dev", and a finding that names the tool version
+    # would be naming the wrong one.
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: lossledger
+    ids:
+      - lossledger
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - docs/disclosure.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  # Not "{{ incpatch .Version }}-next", which is the usual idiom and cannot
+  # work here. The daily commit drip tags every batch as day-N, goreleaser
+  # takes the newest reachable tag as the version, and incpatch then fails on
+  # "day-33" because it is not semver. A snapshot must never depend on the
+  # shape of whatever tag happens to be newest.
+  #
+  # Real releases are pinned by GORELEASER_CURRENT_TAG in the release
+  # workflow, for the same reason.
+  version_template: "0.0.0-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  draft: true
+  prerelease: auto
+  name_template: "v{{ .Version }}"
+  header: |
+    Pre-release. This tool proves delivery loss; it does not repair it.
+
+    Before trusting any verdict from this build, run the self-validation gate:
+
+    ```sh
+    ./lossledger selfcheck
+    ```
+
+    It runs two reference collectors in-tree. One copies faithfully and must
+    come back clean, the other drops a known range and must be caught with
+    exactly that range. If the gate fails, nothing this build says about a
+    real pipeline is worth reading.
+  footer: |
+    Checksums are in `checksums.txt`. Linux amd64 and arm64 only.
+
+    No published finding ships with this release. See `docs/disclosure.md` for
+    how findings are handled: maintainers hear privately first, and the owner
+    files and publishes.
