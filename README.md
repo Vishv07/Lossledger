@@ -57,6 +57,20 @@ No finding is published, and there is currently no candidate. An earlier one was
 
 `testbed/rotation-storm.sh` is the scenario if you want to run it yourself. Read its header first: it rotates far faster than any production system, and no loss figure from it should be quoted.
 
+## Install
+
+Prebuilt Linux binaries, amd64 and arm64, are attached to each [release](https://github.com/Vishv07/Lossledger/releases). Verify the checksum, then confirm the build is honest before you trust a verdict from it:
+
+```sh
+tar -xzf lossledger_*_linux_amd64.tar.gz
+sha256sum -c checksums.txt
+./lossledger selfcheck
+```
+
+`selfcheck` must print `Gate passed`. It runs two reference collectors in-tree: one copies faithfully and must come back clean, the other drops a known range and must be caught with exactly that range. A build that fails the gate cannot be trusted to judge a real pipeline.
+
+Linux only. The Go code is portable, but fault injection and journald are not, so there is no macOS or Windows build. Build from source for local development.
+
 ## Quick start
 
 ```sh
