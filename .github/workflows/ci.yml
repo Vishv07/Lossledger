@@ -16,8 +16,10 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
-          check-latest: true
+          # Read from go.mod rather than pinned. go.mod declares 1.26.0, so a
+          # 1.22 pin made every job download a second toolchain, which also
+          # produced tar extraction errors when two jobs raced on the cache.
+          go-version-file: go.mod
 
       - name: formatting
         run: |
@@ -39,8 +41,22 @@ jobs:
 
       - name: no em-dashes in source or docs
         run: |
-          if grep -rInP '\x{2014}| - ' --include='*.go' --include='*.md' --include='*.yaml' --include='*.yml' .; then
-            echo "em-dashes found; use a comma, a colon, a full stop or parentheses"
+          # Em dash, en dash, and the HTML entities for both.
+          #
+          # This step used to also match " - ", a spaced hyphen, on the theory
+          # that it is a dash in disguise. In practice it matched every YAML
+          # and Markdown list item: 28 hits, not one of them a dash misuse,
+          # while the repository contained zero real em-dashes. Every CI run
+          # since this check landed failed on a style violation that did not
+          # exist, which is worse than having no check, because a build that
+          # is always red tells you nothing when it goes red for a real reason.
+          # This file is excluded because the pattern below contains the
+          # entities it searches for, so the check would always match itself.
+          if grep -rInP '\x{2014}|\x{2013}| - |&ndash;' \
+               --include='*.go' --include='*.md' --include='*.yaml' \
+               --include='*.yml' --include='*.html' --include='*.sh' \
+               --exclude='ci.yml' .; then
+            echo "em-dash or en-dash found; use a comma, a colon, a full stop or parentheses"
             exit 1
           fi
 
@@ -51,8 +67,10 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
-          check-latest: true
+          # Read from go.mod rather than pinned. go.mod declares 1.26.0, so a
+          # 1.22 pin made every job download a second toolchain, which also
+          # produced tar extraction errors when two jobs raced on the cache.
+          go-version-file: go.mod
 
       # The self-validation gate is the one job that must never be skipped.
       # It runs the reference pipelines and checks that the faithful one comes
