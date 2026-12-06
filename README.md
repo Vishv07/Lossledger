@@ -53,7 +53,9 @@ A compose testbed ships too, under [`testbed/`](testbed/): Vector into ClickHous
 
 Not built yet: the Elasticsearch and Loki adapters, the remaining fault injectors, and the cross-collector loss matrix.
 
-No finding is published, and the first candidate is not close. A large loss against Vector reproduces, but its first explanation was measured and disproved, so the mechanism is unknown, and under [docs/disclosure.md](docs/disclosure.md) a result without a mechanism is not reportable. Drafts stay unpublished until the maintainers of the named project have been contacted privately, so there is nothing to link here yet. `testbed/rotation-storm.sh` is the scenario if you want to run it yourself.
+No finding is published, and there is currently no candidate. An earlier one was withdrawn: the emitter ignored `-rate` whenever `-count` was given, so every scenario that derived a rotation interval from lines-per-second was measuring a writer going as fast as the disk allowed. That is fixed, and the measurements taken before it are void rather than merely unexplained. Under [docs/disclosure.md](docs/disclosure.md) nothing goes out until it reproduces 10 of 10 with a stated mechanism, and the maintainers of any named project hear it privately first.
+
+`testbed/rotation-storm.sh` is the scenario if you want to run it yourself. Read its header first: it rotates far faster than any production system, and no loss figure from it should be quoted.
 
 ## Quick start
 
