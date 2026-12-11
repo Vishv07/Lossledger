@@ -1,0 +1,16 @@
+{
+  "mappings": {
+    "properties": {
+      "src":        { "type": "keyword" },
+      "ep":         { "type": "keyword" },
+      "seq":        { "type": "long" },
+      "ts":         { "type": "date_nanos" },
+      "shape":      { "type": "keyword" },
+      "kind":       { "type": "keyword" },
+      "cont_index": { "type": "integer" },
+      "cont_total": { "type": "integer" },
+      "final_seq":  { "type": "long" },
+      "ingest_ts":  { "type": "date" }
+    }
+  }
+}

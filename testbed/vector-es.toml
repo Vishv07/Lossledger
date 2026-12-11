@@ -1,0 +1,141 @@
+# Vector config for the Elasticsearch cell.
+#
+# The parsing half is deliberately identical to vector.toml, the ClickHouse
+# cell. A matrix compares stores, so anything that differs between cells other
+# than the store itself is a confound.
+#
+# One field differs, and it is not cosmetic. The ClickHouse schema has no
+# column for the final line's sequence, so that cell smuggles it through
+# cont_total. Elasticsearch gets a dedicated final_seq field instead, because
+# overloading a field across stores is how a cell starts measuring the harness.
+
+# Required, and easy to leave out. The compose healthcheck polls
+# 127.0.0.1:8686/health, and without this Vector logs "API is disabled" and
+# serves nothing there, so the container never reports healthy even though the
+# pipeline is running perfectly. A scenario that waits for health then aborts
+# would blame the collector for a missing config block.
+[api]
+enabled = true
+address = "0.0.0.0:8686"
+
+[sources.canary]
+type = "file"
+include = ["/var/log/canary/*.log", "/var/log/canary/*.log.*"]
+read_from = "beginning"
+
+# Left at Vector's default, as in the other cell. The point of a matrix cell is
+# to measure what a collector does as people actually run it.
+glob_minimum_cooldown_ms = 60000
+
+[transforms.parse]
+type = "remap"
+inputs = ["canary"]
+drop_on_error = false
+source = '''
+# A line may be bare, wrapped in JSON, or sitting mid stack trace. Find the
+# token wherever it is rather than assuming a shape.
+line = string!(.message)
+
+canary = parse_regex(line, r'LL1\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|seq=(?P<seq>\d+)\|ts=(?P<ts>\d+)\|shape=(?P<shape>[^|]+)\|hmac=(?P<hmac>[0-9a-f]{12})') ?? null
+
+if canary != null {
+  .kind = "canary"
+  .src = canary.src
+  .ep = canary.ep
+  .seq = to_int!(canary.seq)
+  .ts = to_int!(canary.ts)
+  .shape = canary.shape
+  .cont_index = 0
+  .cont_total = 0
+} else {
+  cont = parse_regex(line, r'LLC\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|seq=(?P<seq>\d+)\|n=(?P<n>\d+)(\|of=(?P<of>\d+))?') ?? null
+  if cont != null {
+    .kind = "continuation"
+    .src = cont.src
+    .ep = cont.ep
+    .seq = to_int!(cont.seq)
+    .ts = 0
+    .shape = "continuation"
+    .cont_index = to_int!(cont.n)
+    .cont_total = to_int(cont.of) ?? 0
+  } else {
+    final = parse_regex(line, r'LLF\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|ts=(?P<ts>\d+)\|final=(?P<final>\d+)') ?? null
+    if final != null {
+      .kind = "final"
+      .src = final.src
+      .ep = final.ep
+      .seq = 0
+      .ts = to_int!(final.ts)
+      .shape = "final"
+      .cont_index = 0
+      .cont_total = 0
+      # Its own field here, unlike the ClickHouse cell.
+      .final_seq = to_int!(final.final)
+    } else {
+      # Not one of ours. The interleave profile's neighbour lines land here by
+      # design, and so would any real application log sharing the directory.
+      .kind = "other"
+    }
+  }
+}
+
+# Vector's own envelope fields are not part of the record and would land as
+# dynamic fields in the index.
+del(.message)
+del(.file)
+del(.host)
+del(.source_type)
+del(.timestamp)
+'''
+
+[transforms.canary_only]
+type = "filter"
+inputs = ["parse"]
+condition = '.kind != "other"'
+
+# ---------------------------------------------------------------------------
+# Sink: Elasticsearch.
+# ---------------------------------------------------------------------------
+[sinks.elasticsearch]
+type = "elasticsearch"
+inputs = ["canary_only"]
+endpoints = ["http://elasticsearch:9200"]
+# auto rather than a pinned api_version, so bumping the Elasticsearch image in
+# versions.lock does not silently start writing in the wrong bulk format.
+api_version = "auto"
+mode = "bulk"
+
+[sinks.elasticsearch.bulk]
+index = "lossledger-canary"
+
+# ingest_ts is NOT set here on purpose. It comes from an ingest pipeline on the
+# index, so the value is the store's own clock. Stamping it in Vector would
+# record when the collector parsed the line, which is the wrong side of the
+# boundary this project measures.
+
+[sinks.elasticsearch.batch]
+# Small batches keep the settle window short enough that a scenario finishes in
+# minutes. A production deployment would batch far more aggressively, and the
+# adapter's settle hint is what absorbs that difference.
+max_events = 1000
+timeout_secs = 2
+
+[sinks.elasticsearch.buffer]
+type = "memory"
+max_events = 10000
+# Block rather than drop. A sink that silently dropped on overflow would make
+# Vector the source of loss the harness then attributes to the pipeline, which
+# is exactly the confusion the testbed exists to avoid.
+when_full = "block"
+
+# ---------------------------------------------------------------------------
+# Vector's own metrics, exposed so a run can record what the collector thought
+# happened. Evidence for a report, never input to a verdict.
+# ---------------------------------------------------------------------------
+[sources.internal]
+type = "internal_metrics"
+
+[sinks.metrics]
+type = "prometheus_exporter"
+inputs = ["internal"]
+address = "0.0.0.0:9598"

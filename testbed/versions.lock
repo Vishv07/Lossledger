@@ -9,3 +9,5 @@
 
 CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:24.8-alpine
 VECTOR_IMAGE=timberio/vector:0.62.0-alpine
+ELASTICSEARCH_IMAGE=elasticsearch:9.5.7
+CURL_IMAGE=curlimages/curl:8.11.1

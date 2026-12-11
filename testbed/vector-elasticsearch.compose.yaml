@@ -1,0 +1,115 @@
+# The Elasticsearch cell: Vector tails files into Elasticsearch.
+#
+# Nothing here is configured to help the harness. The canary is just another
+# log line on the way through, and Vector runs close to its defaults.
+#
+# Project names are prefixed ll-gauntlet- so the sweeper can find and remove
+# anything a crashed run left behind, and never touches a compose project it
+# did not create (PRD section 8.5).
+
+name: ll-gauntlet-vector-elasticsearch
+
+services:
+  elasticsearch:
+    # Required, not defaulted, for the same reason as the collector image: a
+    # fallback version here is how a run silently measures something other
+    # than what versions.lock says, and a finding naming the wrong version is
+    # worse than no finding. Source the lock file:
+    #   set -a && . testbed/versions.lock && set +a
+    image: ${ELASTICSEARCH_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    environment:
+      discovery.type: single-node
+      # Security off. This is a throwaway single node on localhost, and TLS
+      # plus a bootstrap password would add two failure modes to every run
+      # without changing what is being measured.
+      xpack.security.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      # Bounded heap so the cell runs on a laptop rather than taking whatever
+      # the default sizing decides it wants.
+      ES_JAVA_OPTS: -Xms768m -Xmx768m
+      # A single node can never allocate replicas, and yellow health is normal
+      # here. The healthcheck below accepts yellow for that reason.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ports:
+      - "${ELASTICSEARCH_HTTP_PORT:-19200}:9200"
+    healthcheck:
+      # Yellow is healthy for a single node: the index has unassigned replicas
+      # by definition and will never go green. Waiting for green would hang
+      # every run until the timeout and then measure a half-started store.
+      test: ["CMD-SHELL", "curl -sf 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=2s' > /dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  # Elasticsearch has no equivalent of an init SQL directory, so the index is
+  # created explicitly here rather than left to Vector.
+  #
+  # This is load-bearing, not tidiness. Under dynamic mapping Elasticsearch
+  # would map src and ep as analysed text, and the adapter's term queries
+  # would then match nothing: every sequence would be reported absent, which
+  # is a total-loss verdict against a pipeline that is working perfectly.
+  bootstrap:
+    image: ${CURL_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ./elasticsearch-mapping.json:/mapping.json:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        ES=http://elasticsearch:9200
+
+        # ingest_ts is stamped by the store, not by the collector. _ingest.timestamp
+        # is the moment Elasticsearch received the document, which is the side of
+        # the boundary this project is allowed to measure. A value written by
+        # Vector would record when the collector parsed the line instead.
+        curl -sf -X PUT "$$ES/_ingest/pipeline/lossledger-ingest" \
+          -H 'Content-Type: application/json' \
+          -d '{"processors":[{"set":{"field":"ingest_ts","value":"{{{_ingest.timestamp}}}"}}]}' > /dev/null
+
+        # Idempotent: a re-run against a surviving volume must not fail.
+        if curl -sf -o /dev/null "$$ES/lossledger-canary"; then
+          echo "index already exists"
+        else
+          curl -sf -X PUT "$$ES/lossledger-canary" \
+            -H 'Content-Type: application/json' --data-binary @/mapping.json > /dev/null
+        fi
+
+        curl -sf -X PUT "$$ES/lossledger-canary/_settings" \
+          -H 'Content-Type: application/json' \
+          -d '{"index.default_pipeline":"lossledger-ingest"}' > /dev/null
+
+        echo "bootstrap complete"
+
+  vector:
+    image: ${VECTOR_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    ports:
+      - "${VECTOR_METRICS_PORT:-19598}:9598"
+    volumes:
+      - ./vector-es.toml:/etc/vector/vector.toml:ro
+      - ${CANARY_DIR:?CANARY_DIR must point at the directory the emitter writes into}:/var/log/canary:ro
+      - vector-data:/var/lib/vector
+    command: ["--config", "/etc/vector/vector.toml"]
+    healthcheck:
+      # 127.0.0.1, not localhost. Inside this image localhost resolves to ::1
+      # only, while Vector's API binds 0.0.0.0, so a healthcheck aimed at
+      # localhost is refused forever and the container never reports healthy.
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8686/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  # Named so Vector's checkpoint survives a container restart, which is what
+  # makes the sigkill injector produce replay duplicates rather than a clean
+  # re-read. Remove it with `down -v` between unrelated runs.
+  vector-data:
