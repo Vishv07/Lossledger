@@ -197,3 +197,16 @@ func (r *Registry) Close() error {
 	}
 	return errors.Join(failures...)
 }
+
+// EpochStater is implemented by sinks that can report how far an epoch ran
+// and whether it closed cleanly.
+//
+// This is an interface rather than a concrete type assertion because the
+// alternative was a real bug. The verify command used to assert specifically
+// on *ClickHouse, so a newly added adapter was skipped silently and the
+// command reported CLEAN with nothing emitted and nothing arrived: a verdict
+// indistinguishable from "your pipeline is perfect". Any sink that can answer
+// the question now answers it without the caller knowing its type.
+type EpochStater interface {
+	EpochState(ctx context.Context, src, epoch string) (EpochState, error)
+}

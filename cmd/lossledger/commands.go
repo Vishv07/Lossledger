@@ -63,6 +63,11 @@ type sinkFlags struct {
 	chUser   string
 	chPass   string
 	chSettle time.Duration
+	esAddr   string
+	esIndex  string
+	esUser   string
+	esPass   string
+	esSettle time.Duration
 }
 
 func (f *sinkFlags) register(fs *flag.FlagSet) {
@@ -73,6 +78,15 @@ func (f *sinkFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.chUser, "clickhouse-user", "", "ClickHouse user")
 	fs.StringVar(&f.chPass, "clickhouse-password", "", "ClickHouse password")
 	fs.DurationVar(&f.chSettle, "clickhouse-settle", 5*time.Second, "ClickHouse consistency floor")
+	fs.StringVar(&f.esAddr, "elasticsearch", "", "Elasticsearch endpoint, for example http://localhost:9200")
+	fs.StringVar(&f.esIndex, "elasticsearch-index", "lossledger-canary", "Elasticsearch canary index or alias")
+	fs.StringVar(&f.esUser, "elasticsearch-user", "", "Elasticsearch user")
+	fs.StringVar(&f.esPass, "elasticsearch-password", "", "Elasticsearch password")
+	// Ten seconds, not five. A document is searchable on the next refresh,
+	// one second by default, and a bulk indexer adds its own flush on top.
+	// Being generous here is how the harness avoids accusing a store of
+	// losing a document it had not finished indexing.
+	fs.DurationVar(&f.esSettle, "elasticsearch-settle", 10*time.Second, "Elasticsearch consistency floor")
 }
 
 // build assembles the registry. It returns the file sink separately because
@@ -99,8 +113,18 @@ func (f *sinkFlags) build(key []byte) (*adapter.Registry, *adapter.FileSink, err
 		}
 		sinks = append(sinks, ch)
 	}
+	if f.esAddr != "" {
+		es, err := adapter.NewElasticsearch(adapter.ElasticsearchConfig{
+			Addr: f.esAddr, Index: f.esIndex,
+			User: f.esUser, Password: f.esPass, Settle: f.esSettle,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		sinks = append(sinks, es)
+	}
 	if len(sinks) == 0 {
-		return nil, nil, fmt.Errorf("no sink given: pass -filesink, -clickhouse, or both")
+		return nil, nil, fmt.Errorf("no sink given: pass -filesink, -clickhouse, -elasticsearch, or several")
 	}
 
 	reg, err := adapter.NewRegistry(sinks...)
@@ -329,9 +353,20 @@ func runVerify(ctx context.Context, args []string) (int, error) {
 
 	now := clock
 	for _, st := range streams {
-		upTo, hasFinal := epochExtent(ctx, registry, fileSink, st.src, st.epoch)
+		upTo, hasFinal, answered := epochExtent(ctx, registry, fileSink, st.src, st.epoch)
+		// Refuse to report rather than report something meaningless. Both of
+		// these used to fall through to a CLEAN verdict with zero emitted and
+		// zero arrived, which is the most dangerous output this tool can
+		// produce: it looks like proof that nothing was lost.
+		if !answered {
+			return verify.ExitHarnessError, fmt.Errorf(
+				"no configured sink can report how far epoch %s of %s ran, so there is nothing to verify against",
+				st.epoch, st.src)
+		}
 		if upTo == 0 {
-			continue
+			return verify.ExitHarnessError, fmt.Errorf(
+				"no sink holds any record of src %s epoch %s: check the source, the epoch and the index or table name",
+				st.src, st.epoch)
 		}
 		// Emission times are not recoverable from a store, so the settle clock
 		// starts from a point already past the window. The run command, which
@@ -369,10 +404,11 @@ func runVerify(ctx context.Context, args []string) (int, error) {
 // cleanly. A clean close means every sequence below the final is legitimately
 // expected; a crash means nothing past the highest observed may be called
 // missing.
-func epochExtent(ctx context.Context, reg *adapter.Registry, fileSink *adapter.FileSink, src, epoch string) (uint64, bool) {
-	var upTo uint64
-	var hasFinal bool
-
+// It reports whether any sink was able to answer at all. That third return
+// matters: without it a sink nobody could question produced an extent of zero,
+// the stream was skipped, and the command printed CLEAN with nothing emitted,
+// which reads exactly like a pipeline that lost nothing.
+func epochExtent(ctx context.Context, reg *adapter.Registry, fileSink *adapter.FileSink, src, epoch string) (upTo uint64, hasFinal bool, answered bool) {
 	if fileSink != nil {
 		st := fileSink.EpochState(src, epoch)
 		hasFinal = st.HasFinal
@@ -380,16 +416,20 @@ func epochExtent(ctx context.Context, reg *adapter.Registry, fileSink *adapter.F
 		if st.HasFinal && st.FinalSeq > upTo {
 			upTo = st.FinalSeq
 		}
+		answered = true
 	}
 	for _, sink := range reg.All() {
-		ch, ok := sink.(*adapter.ClickHouse)
+		// By interface, not by concrete type. Asserting on *adapter.ClickHouse
+		// here meant every other adapter was skipped in silence.
+		es, ok := sink.(adapter.EpochStater)
 		if !ok {
 			continue
 		}
-		st, err := ch.EpochState(ctx, src, epoch)
+		st, err := es.EpochState(ctx, src, epoch)
 		if err != nil {
 			continue
 		}
+		answered = true
 		if st.HasFinal {
 			hasFinal = true
 		}
@@ -400,7 +440,7 @@ func epochExtent(ctx context.Context, reg *adapter.Registry, fileSink *adapter.F
 			upTo = st.FinalSeq
 		}
 	}
-	return upTo, hasFinal
+	return upTo, hasFinal, answered
 }
 
 // runRun emits and verifies together against a directory sink.
