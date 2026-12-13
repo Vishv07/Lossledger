@@ -204,3 +204,74 @@ suite and CI need no Docker.
 A single node. Behaviour against a cluster, a distributed table, or a replica
 lagging behind its leader is untested, and that is where `SettleHint` matters
 most. Raise it rather than lower it if you are unsure.
+
+---
+
+## Elasticsearch
+
+Shipped as `adapter.NewElasticsearch`. It speaks the **REST API** rather than
+the official client, which keeps the project free of a search client
+dependency.
+
+### Mapping
+
+`testbed/elasticsearch-mapping.json`, and `Mapping()` returns the same thing so
+the two cannot drift. A unit test fails if they do.
+
+**Create the index explicitly.** Under dynamic mapping Elasticsearch maps `src`
+and `ep` as analysed `text`, the term queries below then match nothing, and
+every sequence is reported absent. That is a total-loss verdict against a
+pipeline that is working perfectly, and it is the single most important thing
+to get right when adding this adapter to a pipeline.
+
+`ingest_ts` should come from an ingest pipeline using `_ingest.timestamp`, so
+the value is the store's clock rather than the collector's. The testbed sets
+`index.default_pipeline` to do this.
+
+### Counting distinctly, exactly
+
+This is the one place the adapter does real work. Elasticsearch's `cardinality`
+aggregation is **approximate** above `precision_threshold`, and this document
+forbids an approximate distinct count: it makes a complete range occasionally
+look short, and the verifier then reports a gap that does not exist.
+
+So `CountRange` splits the range into windows no wider than 40,000, the largest
+threshold Elasticsearch honours exactly, and sums the per-window counts. That
+is exact because a sequence belongs to exactly one window, so the windows are
+disjoint and their distinct counts add. Bounded round trips, no approximation.
+
+### Queries it issues
+
+| Method | Query |
+|---|---|
+| CountRange | `cardinality` on `seq` with `precision_threshold`, plus `track_total_hits`, per window |
+| FetchRange | `composite` on `seq` ascending, with `max(ingest_ts)` and `doc_count` per bucket |
+| PartialSeqs | same, over `kind: continuation`, keeping buckets whose `doc_count` is below `max(cont_total)` |
+| EpochState | `max(seq)` plus a `filter` aggregation on `kind: final` |
+| Doctor | `_mapping`, then every queried field under a filter that cannot match |
+
+`composite` is used rather than `terms` because it paginates deterministically
+and returns buckets in ascending key order, which is exactly the ordering
+`FetchRange` must guarantee.
+
+### What has been verified
+
+**Against a real Elasticsearch 9.5.7**, through the compose testbed and a real
+Vector:
+
+- The shared conformance suite passes in full.
+- An end-to-end run of 2,000 events arrived complete, with `hasFinal=true` and
+  `finalSeq=2000`, and every document carried an ingest timestamp.
+- Documents were then deleted and the tool reported
+  `MISSING ranges 300-349, 1500-1502`, exactly the 53 sequences removed, with
+  the integrity metric at zero.
+
+### What is still not verified
+
+A single node with security disabled. Behaviour against a multi-node cluster, a
+data stream rather than a plain index, index lifecycle management rolling an
+index mid-run, or a cross-cluster search alias is untested, and that is where
+`SettleHint` matters most. Raise it rather than lower it if you are unsure.
+
+ORDER findings on this store are not yet trustworthy; see the note in
+`testbed/README.md`.

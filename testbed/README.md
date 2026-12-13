@@ -1,8 +1,19 @@
 # The testbed
 
-A composed pipeline for measuring what a collector actually delivers. Vector
-tails files into ClickHouse, and nothing in it is configured to help the
-harness: the canary is just another log line on the way through.
+Composed pipelines for measuring what a collector actually delivers. Nothing in
+them is configured to help the harness: the canary is just another log line on
+the way through.
+
+Two cells exist today, both Vector as the collector:
+
+| cell | compose file | store |
+|---|---|---|
+| ClickHouse | `vector-clickhouse.compose.yaml` | ClickHouse on `localhost:18123` |
+| Elasticsearch | `vector-elasticsearch.compose.yaml` | Elasticsearch on `localhost:19200` |
+
+The parsing half of both Vector configs is deliberately identical. A matrix
+compares stores, so anything differing between cells other than the store is a
+confound.
 
 ## Running it
 
@@ -11,6 +22,12 @@ export CANARY_DIR=/tmp/ll-canary && mkdir -p $CANARY_DIR
 set -a && . testbed/versions.lock && set +a
 docker compose -f testbed/vector-clickhouse.compose.yaml up -d
 ```
+
+**Sourcing `versions.lock` is required, including to tear down.** The image
+names use `${VAR:?...}` so a run can never silently measure a different version
+than the lock file names. The cost is that `docker compose down` also refuses
+to parse the file without the variables set, and it fails quietly enough to
+look like it worked. If containers survive a teardown, this is why.
 
 ClickHouse listens on `localhost:18123` with user and password `lossledger`.
 Change the port with `CLICKHOUSE_HTTP_PORT` if that clashes.
@@ -99,3 +116,59 @@ and a fresh run then reported CLEAN with no false positives.
 
 Both directions matter. A tool that cannot find loss is useless, and one that
 invents it is worse.
+
+## The Elasticsearch cell
+
+```sh
+export CANARY_DIR=/tmp/ll-canary && mkdir -p $CANARY_DIR
+set -a && . testbed/versions.lock && set +a
+docker compose -f testbed/vector-elasticsearch.compose.yaml up -d
+
+export LOSSLEDGER_HMAC_KEY=es-testbed
+lossledger emit   -dir $CANARY_DIR -src node-es -count 2000 -rate 400 -i-know
+lossledger verify -elasticsearch http://127.0.0.1:19200 \
+  -src node-es -epoch <the epoch emit printed>
+```
+
+**The index is created explicitly, by a bootstrap container, and that is
+load-bearing.** Under dynamic mapping Elasticsearch maps `src` and `ep` as
+analysed text, the adapter's term queries then match nothing, and every
+sequence is reported absent: a total-loss verdict against a pipeline that is
+working perfectly. `elasticsearch-mapping.json` holds the mapping, and a unit
+test fails if it drifts from what the adapter queries.
+
+`ingest_ts` is stamped by an ingest pipeline on the index, not by Vector, so
+the value is the store's own clock. A timestamp written by the collector would
+record when the line was parsed, which is the wrong side of the boundary this
+project measures.
+
+Security is disabled on the node. It is a throwaway single node on localhost,
+and TLS plus a bootstrap password would add two failure modes per run without
+changing what is measured. The healthcheck accepts yellow cluster health,
+because a single node can never allocate replicas and would never go green.
+
+### What this cell has established
+
+Verified against a real Elasticsearch 9.5.7 through a real Vector:
+
+- The shared conformance suite passes in full.
+- An end-to-end run of 2,000 events arrived complete: 2,000 distinct
+  sequences, `hasFinal=true`, `finalSeq=2000`, and all 12,559 documents
+  (canary, continuation and final) carried an ingest timestamp.
+- Deleting documents afterwards produced `MISSING ranges 300-349, 1500-1502`,
+  exactly the 53 sequences removed, with `false_missing_total` at zero.
+
+### Known characteristic: ORDER findings on this cell
+
+A lossy run against Elasticsearch also reports ORDER, and the count should not
+be read as a measure of reordering in the stream.
+
+Ordering is only evaluated where the verifier fetched per-sequence detail, and
+detail is fetched only on ranges that bisection already found disagreeing. So a
+clean run never has its ordering checked at all, and a lossy run has it checked
+only around the gaps. The count reflects where bisection looked.
+
+Elasticsearch bulk indexing can genuinely reorder documents relative to
+sequence order, so these findings are not obviously false either. Both effects
+are present and they are not yet separated. **No ordering claim about this cell
+is publishable until they are.**

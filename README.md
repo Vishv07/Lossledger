@@ -36,7 +36,7 @@ The same blind spot shows up outside logs. Prometheus answers a remote-write ser
 
 ## Status
 
-**M1 complete. Pre-release. Usable against ClickHouse, and against nothing else yet.**
+**M1 complete. Pre-release. Usable against ClickHouse and Elasticsearch.**
 
 What works today:
 
@@ -49,9 +49,11 @@ What works today:
 
 A ClickHouse adapter ships, along with the shared conformance suite every adapter is held to. It passes that suite **against a real ClickHouse server**, reached through a real Vector pipeline, in both directions: a clean run reports CLEAN, and rows deleted from the store come back as the exact missing ranges. See [docs/adapters.md](docs/adapters.md). Still single-node only; cluster and replica behaviour is untested.
 
-A compose testbed ships too, under [`testbed/`](testbed/): Vector into ClickHouse on pinned versions, with a rotation-storm scenario.
+An Elasticsearch adapter ships as well, verified the same way against a real Elasticsearch 9.5.7 through a real Vector: conformance suite green, a complete 2,000 event run, and deleted documents coming back as the exact missing ranges. Counting distinct sequences there is exact rather than approximate, which took deliberate work; see [docs/adapters.md](docs/adapters.md).
 
-Not built yet: the Elasticsearch and Loki adapters, the remaining fault injectors, and the cross-collector loss matrix.
+Two compose testbeds ship under [`testbed/`](testbed/), Vector into ClickHouse and Vector into Elasticsearch, both on pinned versions.
+
+Not built yet: the Loki adapter, the remaining fault injectors, the scenario runner and report generator, and the cross-collector loss matrix.
 
 No finding is published, and there is currently no candidate. An earlier one was withdrawn: the emitter ignored `-rate` whenever `-count` was given, so every scenario that derived a rotation interval from lines-per-second was measuring a writer going as fast as the disk allowed. That is fixed, and the measurements taken before it are void rather than merely unexplained. Under [docs/disclosure.md](docs/disclosure.md) nothing goes out until it reproduces 10 of 10 with a stated mechanism, and the maintainers of any named project hear it privately first.
 
