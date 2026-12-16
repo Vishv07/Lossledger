@@ -56,18 +56,22 @@ func requireKey() ([]byte, error) {
 // A command that can only reach the reference adapter cannot audit anything
 // real, so these are shared rather than redeclared per command.
 type sinkFlags struct {
-	fileDir  string
-	chAddr   string
-	chDB     string
-	chTable  string
-	chUser   string
-	chPass   string
-	chSettle time.Duration
-	esAddr   string
-	esIndex  string
-	esUser   string
-	esPass   string
-	esSettle time.Duration
+	fileDir      string
+	chAddr       string
+	chDB         string
+	chTable      string
+	chUser       string
+	chPass       string
+	chSettle     time.Duration
+	esAddr       string
+	esIndex      string
+	esUser       string
+	esPass       string
+	esSettle     time.Duration
+	lokiAddr     string
+	lokiTenant   string
+	lokiSettle   time.Duration
+	lokiLookback time.Duration
 }
 
 func (f *sinkFlags) register(fs *flag.FlagSet) {
@@ -87,6 +91,13 @@ func (f *sinkFlags) register(fs *flag.FlagSet) {
 	// Being generous here is how the harness avoids accusing a store of
 	// losing a document it had not finished indexing.
 	fs.DurationVar(&f.esSettle, "elasticsearch-settle", 10*time.Second, "Elasticsearch consistency floor")
+	fs.StringVar(&f.lokiAddr, "loki", "", "Loki endpoint, for example http://localhost:3100")
+	fs.StringVar(&f.lokiTenant, "loki-tenant", "", "Loki tenant, sent as X-Scope-OrgID")
+	fs.DurationVar(&f.lokiSettle, "loki-settle", 15*time.Second, "Loki consistency floor")
+	// Loki is indexed by time, so a verdict is bounded by this window. Data
+	// older than it is invisible, and invisible reads as absent, which reads
+	// as loss. It is a flag rather than a constant for that reason.
+	fs.DurationVar(&f.lokiLookback, "loki-lookback", 24*time.Hour, "how far back Loki queries reach; data older than this is invisible")
 }
 
 // build assembles the registry. It returns the file sink separately because
@@ -123,8 +134,18 @@ func (f *sinkFlags) build(key []byte) (*adapter.Registry, *adapter.FileSink, err
 		}
 		sinks = append(sinks, es)
 	}
+	if f.lokiAddr != "" {
+		lk, err := adapter.NewLoki(adapter.LokiConfig{
+			Addr: f.lokiAddr, Tenant: f.lokiTenant,
+			Settle: f.lokiSettle, Lookback: f.lokiLookback,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		sinks = append(sinks, lk)
+	}
 	if len(sinks) == 0 {
-		return nil, nil, fmt.Errorf("no sink given: pass -filesink, -clickhouse, -elasticsearch, or several")
+		return nil, nil, fmt.Errorf("no sink given: pass -filesink, -clickhouse, -elasticsearch, -loki, or several")
 	}
 
 	reg, err := adapter.NewRegistry(sinks...)
@@ -167,7 +188,11 @@ func runDoctor(ctx context.Context, args []string) (int, error) {
 		ok("signing key", wire.KeyEnvVar+" is set")
 	}
 
-	if sf.fileDir != "" || sf.chAddr != "" {
+	// Every configured sink, not just the first two. This read
+	// `sf.fileDir != "" || sf.chAddr != ""` and so skipped the Elasticsearch
+	// and Loki sinks in silence, reporting "all checks passed" without ever
+	// contacting the store the operator asked about.
+	if sf.fileDir != "" || sf.chAddr != "" || sf.esAddr != "" || sf.lokiAddr != "" {
 		key, err := requireKey()
 		if err != nil {
 			bad("sinks", err.Error())
