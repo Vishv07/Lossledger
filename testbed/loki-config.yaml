@@ -1,0 +1,49 @@
+# Minimal single-binary Loki for a throwaway cell.
+#
+# Filesystem storage and no auth: this is a local node that exists for the
+# length of one scenario. Anything more would add failure modes per run
+# without changing what is measured.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # The adapter pages through entries because LogQL cannot count distinct
+  # values of a field parsed out of the line. These bounds have to allow that
+  # paging rather than truncate it into invented loss.
+  max_entries_limit_per_query: 5000
+  # A scenario emits and verifies within minutes, so entries are always recent.
+  # Rejecting old samples would drop canaries the harness then blames the
+  # pipeline for.
+  reject_old_samples: false
+  # Per-stream rate limiting is the one Loki default that would make the
+  # collector look lossy when the store is the one refusing. Raised well above
+  # anything a scenario produces, so a 429 means something real.
+  per_stream_rate_limit: 32MB
+  per_stream_rate_limit_burst: 64MB
+  ingestion_rate_mb: 64
+  ingestion_burst_size_mb: 128

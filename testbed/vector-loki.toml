@@ -1,0 +1,138 @@
+# Vector config for the Loki cell.
+#
+# The parsing half is identical to the other cells on purpose. A matrix
+# compares stores, so anything differing between cells other than the store is
+# a confound.
+
+[api]
+enabled = true
+address = "0.0.0.0:8686"
+
+[sources.canary]
+type = "file"
+include = ["/var/log/canary/*.log", "/var/log/canary/*.log.*"]
+read_from = "beginning"
+
+# Left at Vector's default, as in the other cell. The point of a matrix cell is
+# to measure what a collector does as people actually run it.
+glob_minimum_cooldown_ms = 60000
+
+[transforms.parse]
+type = "remap"
+inputs = ["canary"]
+drop_on_error = false
+source = '''
+# A line may be bare, wrapped in JSON, or sitting mid stack trace. Find the
+# token wherever it is rather than assuming a shape.
+line = string!(.message)
+
+canary = parse_regex(line, r'LL1\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|seq=(?P<seq>\d+)\|ts=(?P<ts>\d+)\|shape=(?P<shape>[^|]+)\|hmac=(?P<hmac>[0-9a-f]{12})') ?? null
+
+if canary != null {
+  .kind = "canary"
+  .src = canary.src
+  .ep = canary.ep
+  .seq = to_int!(canary.seq)
+  .ts = to_int!(canary.ts)
+  .shape = canary.shape
+  .cont_index = 0
+  .cont_total = 0
+} else {
+  cont = parse_regex(line, r'LLC\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|seq=(?P<seq>\d+)\|n=(?P<n>\d+)(\|of=(?P<of>\d+))?') ?? null
+  if cont != null {
+    .kind = "continuation"
+    .src = cont.src
+    .ep = cont.ep
+    .seq = to_int!(cont.seq)
+    .ts = 0
+    .shape = "continuation"
+    .cont_index = to_int!(cont.n)
+    .cont_total = to_int(cont.of) ?? 0
+  } else {
+    final = parse_regex(line, r'LLF\|src=(?P<src>[^|]+)\|ep=(?P<ep>[^|]+)\|ts=(?P<ts>\d+)\|final=(?P<final>\d+)') ?? null
+    if final != null {
+      .kind = "final"
+      .src = final.src
+      .ep = final.ep
+      .seq = 0
+      .ts = to_int!(final.ts)
+      .shape = "final"
+      .cont_index = 0
+      .cont_total = 0
+      # Its own field here, unlike the ClickHouse cell.
+      .final_seq = to_int!(final.final)
+    } else {
+      # Not one of ours. The interleave profile's neighbour lines land here by
+      # design, and so would any real application log sharing the directory.
+      .kind = "other"
+    }
+  }
+}
+
+# .message is deliberately NOT deleted here, unlike the Elasticsearch cell.
+#
+# Loki stores a log line, not a document, and this sink encodes that line from
+# .message. Deleting it pushes 2,000 entries with empty bodies: the labels and
+# the timestamps are all correct, the entry count is right, and every sequence
+# is unparseable, so the verifier reports the whole epoch as absent. The unit
+# tests cannot catch this because the double serves lines that have content.
+#
+# The envelope fields are dropped because they are not part of the record.
+del(.file)
+del(.host)
+del(.source_type)
+'''
+
+[transforms.canary_only]
+type = "filter"
+inputs = ["parse"]
+condition = '.kind != "other"'
+
+# ---------------------------------------------------------------------------
+# Sink: Loki.
+#
+# src, ep and kind are labels because the adapter's selector narrows by label.
+# seq is deliberately NOT a label: it is unbounded, and one stream per sequence
+# would be a cardinality explosion rather than a canary.
+#
+# The line is sent verbatim, because the adapter parses the sequence out of the
+# line content. Loki cannot aggregate distinct values of a parsed field, so
+# there is nothing to gain from restructuring it here.
+# ---------------------------------------------------------------------------
+[sinks.loki]
+type = "loki"
+inputs = ["canary_only"]
+endpoint = "http://loki:3100"
+encoding.codec = "text"
+# out_of_order_action is left at Loki's own handling. Vector batches per
+# stream, and reordering within a batch is exactly the kind of thing this
+# project exists to detect rather than paper over.
+remove_label_fields = true
+
+[sinks.loki.labels]
+src = "{{ src }}"
+ep = "{{ ep }}"
+kind = "{{ kind }}"
+
+[sinks.loki.batch]
+max_events = 1000
+timeout_secs = 2
+
+[sinks.loki.buffer]
+type = "memory"
+max_events = 10000
+# Block rather than drop, as in every other cell. A sink that silently dropped
+# on overflow would make the testbed the source of loss the harness then
+# attributes to the pipeline.
+when_full = "block"
+
+# ---------------------------------------------------------------------------
+# Vector's own metrics. Evidence for a report, never input to a verdict.
+# ---------------------------------------------------------------------------
+[sources.internal]
+type = "internal_metrics"
+
+[sinks.metrics]
+type = "prometheus_exporter"
+inputs = ["internal"]
+address = "0.0.0.0:9598"

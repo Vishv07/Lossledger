@@ -1,0 +1,88 @@
+# The Loki cell: Vector tails files into Loki.
+#
+# Nothing here is configured to help the harness. The canary is just another
+# log line on the way through, and Vector runs close to its defaults.
+#
+# Project names are prefixed ll-gauntlet- so the sweeper can find and remove
+# anything a crashed run left behind, and never touches a compose project it
+# did not create (PRD section 8.5).
+
+name: ll-gauntlet-vector-loki
+
+services:
+  loki:
+    # Required, not defaulted, so a run can never silently measure a different
+    # version than versions.lock names. Source the lock file:
+    #   set -a && . testbed/versions.lock && set +a
+    image: ${LOKI_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "${LOKI_HTTP_PORT:-13100}:3100"
+    # No healthcheck on this service, deliberately.
+    #
+    # The Loki image is distroless: no shell, no wget, no curl. A CMD-SHELL
+    # healthcheck fails with "/bin/sh: no such file" on every probe, exit code
+    # -1, so the container is marked unhealthy forever while Loki itself is
+    # fine. That is not a cosmetic wrong label: compose then refuses to start
+    # the collector at all.
+    #
+    # Readiness is gated by the wait-for-loki service below instead, which
+    # runs in an image that does have a shell.
+
+  # Gates the collector on Loki actually being able to accept a push.
+  #
+  # /ready, not /metrics: Loki serves metrics well before the ingester will
+  # take writes, and a cell that emits into a not-yet-ready ingester measures
+  # the startup window rather than the pipeline.
+  #
+  # The match is exact. While starting, Loki answers "Ingester not ready:
+  # waiting for 15s after being ready", which contains the substring "ready"
+  # and would satisfy a loose grep.
+  wait-for-loki:
+    image: ${CURL_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    depends_on:
+      - loki
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 120); do
+          if curl -sf http://loki:3100/ready 2>/dev/null | grep -qx ready; then
+            echo "loki ready after $${i}0s"
+            exit 0
+          fi
+          sleep 5
+        done
+        echo "loki never became ready" >&2
+        exit 1
+
+  vector:
+    image: ${VECTOR_IMAGE:?source testbed/versions.lock first, so the measured version is the pinned one}
+    depends_on:
+      wait-for-loki:
+        condition: service_completed_successfully
+    ports:
+      - "${VECTOR_METRICS_PORT:-19598}:9598"
+    volumes:
+      - ./vector-loki.toml:/etc/vector/vector.toml:ro
+      - ${CANARY_DIR:?CANARY_DIR must point at the directory the emitter writes into}:/var/log/canary:ro
+      - vector-data:/var/lib/vector
+    command: ["--config", "/etc/vector/vector.toml"]
+    healthcheck:
+      # 127.0.0.1, not localhost. Inside this image localhost resolves to ::1
+      # only, while Vector's API binds 0.0.0.0, so a healthcheck aimed at
+      # localhost is refused forever and the container never reports healthy.
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8686/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  loki-data:
+  # Named so Vector's checkpoint survives a container restart, which is what
+  # makes the sigkill injector produce replay duplicates rather than a clean
+  # re-read. Remove it with `down -v` between unrelated runs.
+  vector-data:
