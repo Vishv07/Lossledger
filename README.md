@@ -36,7 +36,7 @@ The same blind spot shows up outside logs. Prometheus answers a remote-write ser
 
 ## Status
 
-**M1 complete. Pre-release. Usable against ClickHouse and Elasticsearch.**
+**M1 complete. Pre-release. Usable against ClickHouse, Elasticsearch and Loki.**
 
 What works today:
 
@@ -51,9 +51,11 @@ A ClickHouse adapter ships, along with the shared conformance suite every adapte
 
 An Elasticsearch adapter ships as well, verified the same way against a real Elasticsearch 9.5.7 through a real Vector: conformance suite green, a complete 2,000 event run, and deleted documents coming back as the exact missing ranges. Counting distinct sequences there is exact rather than approximate, which took deliberate work; see [docs/adapters.md](docs/adapters.md).
 
-Two compose testbeds ship under [`testbed/`](testbed/), Vector into ClickHouse and Vector into Elasticsearch, both on pinned versions.
+A Loki adapter ships too, verified the same way against a real Loki 3.7.2: conformance suite green, a complete 2,000 event run, and a removed block coming back as the exact missing range. Loki cannot aggregate distinct values of a field parsed from a line, so counting there is an exact scan rather than a cheap aggregate, and queries are bounded by a lookback window that a verdict depends on. Both are documented in [docs/adapters.md](docs/adapters.md).
 
-Not built yet: the Loki adapter, the remaining fault injectors, the scenario runner and report generator, and the cross-collector loss matrix.
+Three compose testbeds ship under [`testbed/`](testbed/), Vector into ClickHouse, Elasticsearch and Loki, all on pinned versions.
+
+Not built yet: the remaining fault injectors, the scenario runner and report generator, and the cross-collector loss matrix.
 
 No finding is published, and there is currently no candidate. An earlier one was withdrawn: the emitter ignored `-rate` whenever `-count` was given, so every scenario that derived a rotation interval from lines-per-second was measuring a writer going as fast as the disk allowed. That is fixed, and the measurements taken before it are void rather than merely unexplained. Under [docs/disclosure.md](docs/disclosure.md) nothing goes out until it reproduces 10 of 10 with a stated mechanism, and the maintainers of any named project hear it privately first.
 

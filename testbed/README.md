@@ -4,14 +4,15 @@ Composed pipelines for measuring what a collector actually delivers. Nothing in
 them is configured to help the harness: the canary is just another log line on
 the way through.
 
-Two cells exist today, both Vector as the collector:
+Three cells exist today, all with Vector as the collector:
 
 | cell | compose file | store |
 |---|---|---|
 | ClickHouse | `vector-clickhouse.compose.yaml` | ClickHouse on `localhost:18123` |
 | Elasticsearch | `vector-elasticsearch.compose.yaml` | Elasticsearch on `localhost:19200` |
+| Loki | `vector-loki.compose.yaml` | Loki on `localhost:13100` |
 
-The parsing half of both Vector configs is deliberately identical. A matrix
+The parsing half of all three Vector configs is deliberately identical. A matrix
 compares stores, so anything differing between cells other than the store is a
 confound.
 
@@ -172,3 +173,59 @@ Elasticsearch bulk indexing can genuinely reorder documents relative to
 sequence order, so these findings are not obviously false either. Both effects
 are present and they are not yet separated. **No ordering claim about this cell
 is publishable until they are.**
+
+## The Loki cell
+
+```sh
+export CANARY_DIR=/tmp/ll-canary && mkdir -p $CANARY_DIR
+set -a && . testbed/versions.lock && set +a
+docker compose -f testbed/vector-loki.compose.yaml up -d
+
+export LOSSLEDGER_HMAC_KEY=loki-testbed
+lossledger emit   -dir $CANARY_DIR -src node-loki -count 2000 -rate 400 -i-know
+lossledger verify -loki http://127.0.0.1:13100 \
+  -src node-loki -epoch <the epoch emit printed>
+```
+
+**The Loki service has no healthcheck, and that is deliberate.** The image is
+distroless: no shell, no wget, no curl. A `CMD-SHELL` healthcheck fails with
+`/bin/sh: no such file` on every probe, so the container is marked unhealthy
+forever while Loki itself is fine, and compose then refuses to start the
+collector at all. Readiness is gated by a `wait-for-loki` service instead,
+which runs in an image that has a shell.
+
+That gate polls `/ready` and matches the whole line exactly. While starting,
+Loki answers `Ingester not ready: waiting for 15s after being ready`, which
+contains the substring `ready` and satisfies a loose match. On a laptop it
+logged `empty ring` and failed readiness for over three minutes before
+settling, so the gate waits accordingly.
+
+**`.message` is not deleted in this cell's VRL**, unlike the Elasticsearch one.
+Loki stores a log line rather than a document, and the sink encodes that line
+from `.message`. Deleting it pushes entries with empty bodies: labels correct,
+timestamps correct, entry count correct, and every sequence unparseable, so the
+verifier reports the whole epoch absent. A unit test cannot catch this, because
+the double serves lines that have content.
+
+**Per-stream rate limits are raised** well above anything a scenario produces.
+They are the Loki default most likely to make a healthy collector look lossy,
+so leaving them at the default would measure the store refusing writes rather
+than the collector delivering them.
+
+### What this cell has established
+
+Verified against a real Loki 3.7.2 through a real Vector:
+
+- The shared conformance suite passes in full.
+- An end-to-end run of 2,000 events arrived complete, 2,000 of 2,000, with the
+  final line intact.
+- Removing a contiguous block before the collector read it produced
+  `MISSING ranges 800-849`, exactly the 50 sequences removed, with
+  `false_missing_total` at zero and no spurious ordering finding.
+
+### Its sharpest edge: the lookback window
+
+Loki is indexed by time, so a verdict is bounded by `-loki-lookback`, 24 hours
+by default. Data older than the window is invisible, and invisible reads as
+absent, which reads as loss. If this adapter ever reports a suspiciously round
+total loss, check the window before believing it.

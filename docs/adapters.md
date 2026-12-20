@@ -275,3 +275,70 @@ index mid-run, or a cross-cluster search alias is untested, and that is where
 
 ORDER findings on this store are not yet trustworthy; see the note in
 `testbed/README.md`.
+
+---
+
+## Loki
+
+Shipped as `adapter.NewLoki`. It speaks the HTTP query API, so no Loki client
+dependency. This adapter is shaped differently from the other two, and the
+differences are properties of Loki rather than shortcuts.
+
+### There is no exact distinct aggregation
+
+LogQL can count entries over a range. It cannot return the number of distinct
+values of a field parsed out of the log line. So `CountRange` pages through the
+matching entries and counts distinctly on this side.
+
+**The verifier's cheap path is therefore not cheap here**, and a wide range
+costs a scan. That is worth saying plainly rather than reaching for an
+approximate aggregate, which this document forbids because it makes a complete
+range occasionally look short and invents a gap.
+
+### Queries are time-bounded, and that is the sharpest edge
+
+Loki is indexed by time, so every query needs a window. The adapter cannot know
+when an epoch ran, so it looks back `Lookback` from now, 24 hours by default,
+exposed as `-loki-lookback`.
+
+**Data older than the window is invisible, and invisible reads as absent, which
+reads as loss.** This is the setting most likely to produce a false MISSING, so
+`Lookback()` is exported for a report to state the bound its verdict depended
+on. A unit test pins the behaviour in both directions.
+
+### The timestamp is the collector's, not the store's
+
+Loki stores the timestamp the client assigned and does not expose a separate
+receive time. `Entry.IngestTS` is therefore when the collector stamped the
+line, so latency and ordering derived from this sink describe the collector
+rather than Loki. Treat them accordingly.
+
+### Labels, not line content
+
+The selector narrows by label, so the pipeline must set `src`, `ep` and `kind`
+as labels. `Doctor` fails loudly if any are absent, because without them every
+selector matches nothing and that reads as total loss.
+
+`seq` is deliberately **not** a label. It is unbounded, and one stream per
+sequence is a cardinality explosion rather than a canary. It stays in the line
+and the adapter parses it out.
+
+### What has been verified
+
+**Against a real Loki 3.7.2**, through the compose testbed and a real Vector:
+
+- The shared conformance suite passes in full.
+- An end-to-end run of 2,000 events arrived complete, 2,000 of 2,000, with
+  `hasFinal=true` and `finalSeq=2000`.
+- A contiguous block was then removed before the collector could read it, and
+  the tool reported `MISSING ranges 800-849`, exactly the 50 sequences
+  removed, with the integrity metric at zero and no spurious ordering finding.
+
+### What is still not verified
+
+A single-binary node with filesystem storage and auth disabled. Behaviour
+against a microservices deployment, a multi-tenant setup under `X-Scope-OrgID`,
+object storage rather than filesystem, or an ingester under rate limiting is
+untested. Per-stream rate limits in particular are the Loki default most likely
+to make a healthy collector look lossy, so the testbed raises them well above
+anything a scenario produces; a 429 in your deployment means something real.
