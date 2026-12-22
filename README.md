@@ -55,7 +55,9 @@ A Loki adapter ships too, verified the same way against a real Loki 3.7.2: confo
 
 Three compose testbeds ship under [`testbed/`](testbed/), Vector into ClickHouse, Elasticsearch and Loki, all on pinned versions.
 
-Not built yet: the remaining fault injectors, the scenario runner and report generator, and the cross-collector loss matrix.
+The `sinkoutage` and `sigkill` fault injectors ship, with container controls that act on the compose testbeds, and both have been fired against a live stack. An injector that cannot perform its injection refuses loudly rather than returning a clean result, because a no-op injection reads as a pipeline surviving a fault it never faced.
+
+Not built yet: the `diskpressure` injector, the scenario runner and report generator, and the cross-collector loss matrix.
 
 No finding is published, and there is currently no candidate. An earlier one was withdrawn: the emitter ignored `-rate` whenever `-count` was given, so every scenario that derived a rotation interval from lines-per-second was measuring a writer going as fast as the disk allowed. That is fixed, and the measurements taken before it are void rather than merely unexplained. Under [docs/disclosure.md](docs/disclosure.md) nothing goes out until it reproduces 10 of 10 with a stated mechanism, and the maintainers of any named project hear it privately first.
 

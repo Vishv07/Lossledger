@@ -342,3 +342,82 @@ object storage rather than filesystem, or an ingester under rate limiting is
 untested. Per-stream rate limits in particular are the Loki default most likely
 to make a healthy collector look lossy, so the testbed raises them well above
 anything a scenario produces; a 429 in your deployment means something real.
+
+---
+
+## Fault injectors
+
+Injectors provoke the conditions a clean run cannot reveal. They live in
+`internal/fault` and are driven by emission count rather than by the clock, so
+a replay fires at the same point in the stream.
+
+| Injector | What it provokes | Needs |
+|---|---|---|
+| `rotatestorm` | files moving or vanishing under the collector | the emitter |
+| `sinkoutage` | the store unreachable while the emitter keeps writing | container controls |
+| `sigkill` | restart from a checkpoint, and the replay that follows | container controls |
+| `diskpressure` | a full volume under the emitter | not implemented |
+
+### An injector that cannot inject must refuse
+
+This is the rule the package is built around. A no-op injection produces a
+clean run that reads as a pipeline surviving a fault it was never subjected to,
+which is a false negative wearing a pass. So:
+
+- `New` rejects a zero-length outage, because that is a clean run wearing a
+  fault's name.
+- `Fire` returns `ErrControlUnavailable`, naming the missing control, when the
+  target cannot perform the injection. A refused injection is not marked as
+  fired, so it can be retried.
+- `diskpressure` still refuses at construction rather than pretending to arm.
+
+### Controls are optional interfaces, not Target methods
+
+The emitter can rotate its own file but cannot pause a container; the testbed
+can do both. Widening `Target` would force every target to stub controls it
+cannot provide, and a stub that silently does nothing is exactly the failure
+above. So `SinkController` and `CollectorController` are separate interfaces
+and the injectors find them by assertion.
+
+### Pause, not stop. Kill, not stop
+
+Both choices are deliberate and neither is interchangeable.
+
+`PauseSink` sends SIGSTOP: the container keeps its port bound and its
+connections open, so the collector sees a store that accepts TCP and then
+never answers, which is what an overloaded store looks like from outside.
+Stopping the container refuses connections immediately, which many collectors
+treat as a different and far more visible failure.
+
+`KillCollector` sends SIGKILL: a graceful stop lets the collector flush its
+buffer and write its checkpoint, which is the case that loses nothing and
+proves nothing. SIGKILL leaves the checkpoint wherever it was last persisted,
+and the replay on restart is the behaviour under test. Duplicates from that
+replay are correct at-least-once behaviour and must classify as `DUP_REPLAY`,
+never `DUP_BUG`.
+
+### The compose control carries its own environment
+
+`fault.Compose` shells out to the docker CLI and loads `versions.lock` itself.
+That is a response to a real failure rather than a convenience: the compose
+files require their pinned image variables and refuse to parse without them,
+including for `pause` and `kill`, so a control invoked from a process that had
+not sourced the lock file failed at the injection point, mid-run, with the
+emitter already writing. Set `CanaryDir` too, for the same reason.
+
+`Available` exists so a scenario can refuse before it emits rather than
+discovering at the injection point that Docker is not running.
+
+### What has been verified
+
+Against the live Loki cell:
+
+```
+sinkoutage fired at emission 100, ran 5.22s: store unreachable for 5s while the emitter kept writing
+sigkill    fired at emission 200, ran 3.97s: collector killed and restarted after 3s down
+```
+
+Afterwards Loki answered `ready` again and Vector was running and healthy, so
+neither injector leaves the stack poisoned for the next run. The unpause runs
+even when the context is cancelled, because a paused container left behind
+looks exactly like a broken store.
