@@ -42,6 +42,12 @@ const (
 var (
 	ErrNotArmed   = fmt.Errorf("fault: injector is not armed")
 	ErrAlreadyRun = fmt.Errorf("fault: injector has already fired")
+
+	// ErrControlUnavailable means the target cannot perform the control this
+	// injector needs. It is a hard error rather than a skip: an injection that
+	// quietly does nothing produces a clean run that reads as a pipeline
+	// surviving a fault it was never subjected to.
+	ErrControlUnavailable = fmt.Errorf("fault: target does not provide the required control")
 )
 
 // Target is what an injector acts on. The emitter supplies the rotation hook;
@@ -147,12 +153,23 @@ func New(cfg Config) (Injector, error) {
 		r := &rotateStorm{}
 		r.kind, r.firesAt, r.params = cfg.Kind, firesAt, cfg.Params
 		return r, nil
-	case SinkOutage, Sigkill, DiskPressure:
-		// These need container controls the testbed supplies in M3. Failing
-		// here is deliberate: an injector that silently does nothing would
-		// produce a clean run that looks like a passing result.
+	case SinkOutage:
+		if cfg.Params.Duration <= 0 {
+			return nil, fmt.Errorf("fault: sinkoutage needs a positive Duration: " +
+				"an outage of zero length is a clean run wearing a fault's name")
+		}
+		o := &sinkOutage{}
+		o.kind, o.firesAt, o.params = cfg.Kind, firesAt, cfg.Params
+		return o, nil
+	case Sigkill:
+		k := &sigkill{}
+		k.kind, k.firesAt, k.params = cfg.Kind, firesAt, cfg.Params
+		return k, nil
+	case DiskPressure:
+		// Still unimplemented, and the reason is platform rather than plumbing:
+		// filling a volume needs Linux controls the other injectors do not.
 		return nil, fmt.Errorf("fault: injector %q is not implemented yet; "+
-			"it needs the compose testbed controls", cfg.Kind)
+			"it needs Linux-only volume controls", cfg.Kind)
 	default:
 		return nil, fmt.Errorf("fault: unknown injector %q", cfg.Kind)
 	}
